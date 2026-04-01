@@ -1,0 +1,216 @@
+from typing import Any
+
+from fastmcp import FastMCP
+
+from mlflow_vizlab_mcp.client import InvalidTrackingUri, MLflowDataClient
+from mlflow_vizlab_mcp.client.client import ExperimentView
+from mlflow_vizlab_mcp.server.models import ErrorResponse
+
+mcp = FastMCP("MLflowVizLab")
+mlflow_client = MLflowDataClient()
+
+
+def require_tracking_uri() -> ErrorResponse | None:
+    """Return a structured error when the server has no active tracking URI.
+
+    Every MLflow-facing tool in this module depends on an already configured
+    tracking URI. Instead of duplicating the same validation logic and error
+    shape in each tool, this helper centralizes the check and returns either:
+
+    - ``None`` when the server is ready to talk to MLflow
+    - an ``ErrorResponse`` when the caller must configure the URI first
+
+    Returns:
+        ``None`` if ``mlflow_client`` already has a configured tracking URI.
+        Otherwise, an ``ErrorResponse`` explaining the missing configuration.
+    """
+    if mlflow_client.tracking_uri is not None:
+        return None
+    return ErrorResponse(
+        error_code="missing_tracking_uri",
+        message="MLflow tracking URI is not configured. Call set_tracking_uri first.",
+        hint="Pass a valid MLflow tracking URI to set_tracking_uri before retrying.",
+    )
+
+
+@mcp.tool(description="Set the active MLflow tracking URI for this MCP server process.")
+def set_tracking_uri(
+    tracking_uri: str | None = None,
+    host: str | None = None,
+    port: int | None = None,
+    scheme: str = "http",
+) -> dict[str, Any]:
+    """Configure the MLflow tracking URI used by this MCP server process.
+
+    This tool is the entry point for telling the server where MLflow lives.
+    It accepts either a direct URI or enough structured pieces to build one.
+    The normalization rules live in ``MLflowDataClient.set_tracking_uri``.
+
+    Supported examples:
+    - ``tracking_uri="http://127.0.0.1:5000"``
+    - ``tracking_uri="localhost:5000"``
+    - ``tracking_uri="5000"``
+    - ``host="mlflow.internal", port=5000``
+
+    Args:
+        tracking_uri:
+            Optional raw tracking URI string or simplified input such as
+            ``"5000"`` or ``"localhost:5000"``.
+        host:
+            Optional hostname used when building the URI from components.
+        port:
+            Optional port used when building the URI from components.
+        scheme:
+            URI scheme, typically ``"http"`` or ``"https"``.
+
+    Returns:
+        A success payload containing the normalized URI, or an error payload if
+        the provided input cannot be parsed into a valid tracking URI.
+    """
+    try:
+        normalized = mlflow_client.set_tracking_uri(
+            tracking_uri,
+            host=host,
+            port=port,
+            scheme=scheme,
+        )
+    except InvalidTrackingUri as exc:
+        return ErrorResponse(
+            error_code="invalid_tracking_uri",
+            message="Failed to parse tracking URI.",
+            details=str(exc),
+        ).model_dump()
+
+    return {
+        "status": "ok",
+        "tracking_uri": normalized,
+    }
+
+
+@mcp.tool(description="Get the current MLflow tracking URI configured in this MCP server process.")
+def get_tracking_uri() -> dict[str, Any]:
+    """Return the tracking URI currently configured in the server.
+
+    This tool is useful both for debugging and for multi-step client flows
+    where the LLM needs to know whether the server has already been configured
+    before trying to query MLflow.
+
+    Returns:
+        A success payload with the active tracking URI, or a structured error
+        when no URI has been configured yet.
+    """
+    if mlflow_client.tracking_uri is None:
+        return ErrorResponse(
+            error_code="missing_tracking_uri",
+            message="MLflow tracking URI is not configured.",
+            hint="Pass a valid MLflow tracking URI to set_tracking_uri.",
+        ).model_dump()
+
+    return {
+        "status": "ok",
+        "tracking_uri": mlflow_client.tracking_uri,
+    }
+
+
+@mcp.tool(description="List MLflow experiments from the configured tracking server.")
+def list_experiments(
+    max_results: int = 100,
+    view: ExperimentView = "active_only",
+    filter_string: str | None = None,
+) -> dict[str, Any]:
+    """List experiments from the currently configured MLflow tracking server.
+
+    This tool exposes ``MlflowClient.search_experiments`` through the MCP
+    server. It only runs after the server has been configured with a tracking
+    URI. If that configuration is missing, it returns a structured error that
+    the caller can use to recover by calling ``set_tracking_uri`` first.
+
+    Args:
+        max_results:
+            Maximum number of experiments to request from MLflow.
+        view:
+            Experiment visibility filter. Supported values are
+            ``"active_only"``, ``"deleted_only"``, and ``"all"``.
+        filter_string:
+            Optional MLflow filter string passed through to the underlying API.
+
+    Returns:
+        A success payload containing serialized experiments and the effective
+        request context, or an error payload when configuration is missing or
+        MLflow raises an exception.
+    """
+    # Every MLflow query in this server goes through the same configuration gate.
+    missing_tracking_uri = require_tracking_uri()
+    if missing_tracking_uri is not None:
+        return missing_tracking_uri.model_dump()
+
+    try:
+        experiments = mlflow_client.list_experiments(
+            max_results=max_results,
+            view=view,
+            filter_string=filter_string,
+        )
+    except Exception as exc:
+        # Surface MLflow failures as structured MCP errors instead of raw exceptions.
+        return ErrorResponse(
+            error_code="mlflow_request_failed",
+            message="Failed to list MLflow experiments.",
+            tracking_uri=mlflow_client.tracking_uri,
+            details=str(exc),
+        ).model_dump()
+
+    return {
+        "status": "ok",
+        "tracking_uri": mlflow_client.tracking_uri,
+        "experiments": experiments,
+        "max_results": max_results,
+        "view": view,
+        "filter_string": filter_string,
+    }
+
+
+@mcp.tool(
+    description="Get a single MLflow run by run_id, including metadata, metrics, params, and tags."
+)
+def get_run(run_id: str) -> dict[str, Any]:
+    """Fetch a single MLflow run from the currently configured tracking server.
+
+    This tool is the MCP wrapper around ``MlflowClient.get_run``. It requires
+    the server to have an active tracking URI and returns a serialized run
+    payload that is easier for an LLM client to consume than the raw MLflow
+    entity object.
+
+    Args:
+        run_id:
+            Identifier of the MLflow run to fetch.
+
+    Returns:
+        A success payload containing the serialized run and the effective
+        tracking URI, or an error payload when configuration is missing or
+        MLflow raises an exception.
+    """
+    missing_tracking_uri = require_tracking_uri()
+    if missing_tracking_uri is not None:
+        return missing_tracking_uri.model_dump()
+
+    try:
+        run = mlflow_client.get_run(run_id)
+    except Exception as exc:
+        # Preserve the failing run identifier to make client-side recovery easier.
+        return ErrorResponse(
+            error_code="mlflow_request_failed",
+            message="Failed to fetch MLflow run.",
+            tracking_uri=mlflow_client.tracking_uri,
+            run_id=run_id,
+            details=str(exc),
+        ).model_dump()
+
+    return {
+        "status": "ok",
+        "tracking_uri": mlflow_client.tracking_uri,
+        "run": run,
+    }
+
+
+if __name__ == "__main__":
+    mcp.run(transport = "stdio")

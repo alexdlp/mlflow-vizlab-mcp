@@ -1,0 +1,34 @@
+[project]
+name = "mlflow-vizlab-mcp"
+version = "0.1.0"
+description = "MCP server for exploring MLflow runs and generating presentation-ready visualizations."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+authors = [
+    { name = "AlexDLP" },
+]
+keywords = ["mcp", "mlflow", "visualization", "presentations"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Visualization",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = [
+    "fastmcp",
+    "mlflow>=2,<3",
+    "pydantic>=2,<3",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+]
+
+[build-system]
+requires = ["uv_build>=0.8.4,<0.9.0"]
+build-backend = "uv_build"
