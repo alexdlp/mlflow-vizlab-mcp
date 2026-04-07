@@ -20,7 +20,9 @@ classifiers = [
 ]
 dependencies = [
     "fastmcp",
+    "matplotlib>=3,<4",
     "mlflow>=2,<3",
+    "pandas>=2,<3",
     "pydantic>=2,<3",
 ]
 

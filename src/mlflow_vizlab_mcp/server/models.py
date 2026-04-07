@@ -1,8 +1,6 @@
-from typing import Any, Literal
-
+from typing import Literal
 from pydantic import BaseModel
 
-from mlflow_vizlab_mcp.client.client import ExperimentView
 
 
 class ErrorResponse(BaseModel):
@@ -82,5 +80,4 @@ class ErrorResponse(BaseModel):
     details: str | None = None
     tracking_uri: str | None = None
     run_id: str | None = None
-
 
