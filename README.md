@@ -8,7 +8,9 @@ Estado actual:
 - `set_output_dir`
 - `get_output_dir`
 - `list_experiments`
+- `list_runs`
 - `get_run`
+- `get_run_metric_history`
 
 ## Desarrollo
 

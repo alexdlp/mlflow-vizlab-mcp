@@ -1304,7 +1304,6 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastmcp" },
-    { name = "matplotlib" },
     { name = "mlflow" },
     { name = "pydantic" },
 ]
@@ -1317,7 +1316,6 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastmcp" },
-    { name = "matplotlib", specifier = ">=3,<4" },
     { name = "mlflow", specifier = ">=2,<3" },
     { name = "pydantic", specifier = ">=2,<3" },
 ]

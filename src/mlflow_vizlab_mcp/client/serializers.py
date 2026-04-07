@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from mlflow.entities import Experiment, Run
+from mlflow.entities import Experiment, Metric, Run
 
 
 def to_iso8601(timestamp_ms: int | None) -> str | None:
@@ -134,4 +134,28 @@ def serialize_run(run: Run) -> dict[str, Any]:
         "metrics": dict(run.data.metrics),
         "params": dict(run.data.params),
         "tags": dict(run.data.tags),
+    }
+
+
+def serialize_run_summary(run: Run) -> dict[str, Any]:
+    """Convert an MLflow ``Run`` entity into a compact dictionary for listings."""
+    return {
+        "run_id": run.info.run_id,
+        "run_name": run.info.run_name,
+        "experiment_id": run.info.experiment_id,
+        "status": run.info.status,
+        "lifecycle_stage": run.info.lifecycle_stage,
+        "start_time": to_iso8601(run.info.start_time),
+        "end_time": to_iso8601(run.info.end_time),
+        "metrics": dict(run.data.metrics),
+        "params": dict(run.data.params),
+    }
+
+
+def serialize_metric_point(metric: Metric) -> dict[str, Any]:
+    """Convert one MLflow metric history point into a plain dictionary."""
+    return {
+        "step": int(metric.step),
+        "timestamp_ms": int(metric.timestamp),
+        "value": float(metric.value),
     }

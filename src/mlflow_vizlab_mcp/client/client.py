@@ -23,7 +23,12 @@ from mlflow import MlflowClient
 from mlflow.entities import ViewType
 
 from mlflow_vizlab_mcp.client.connection import normalize_tracking_uri
-from mlflow_vizlab_mcp.client.serializers import serialize_experiment, serialize_run
+from mlflow_vizlab_mcp.client.serializers import (
+    serialize_experiment,
+    serialize_metric_point,
+    serialize_run,
+    serialize_run_summary,
+)
 
 # Public view values supported by the MCP server for experiment listing.
 ExperimentView = Literal["active_only", "deleted_only", "all"]
@@ -204,3 +209,76 @@ class MLflowDataClient:
         """
         run = self.client.get_run(run_id)
         return serialize_run(run)
+
+    def get_run_metric_history(
+        self,
+        run_id: str,
+        metric_keys: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Fetch metric history series for one run.
+
+        If ``metric_keys`` is not provided, the available metric names are
+        inferred from the run snapshot and all of them are fetched.
+
+        Args:
+            run_id:
+                MLflow run identifier.
+            metric_keys:
+                Optional list of metric keys to fetch. When omitted, all metric
+                keys visible in the run snapshot are used.
+
+        Returns:
+            A dictionary containing the available metric names together with the
+            requested metric series and their points.
+        """
+        run = self.client.get_run(run_id)
+        available_metrics = sorted(run.data.metrics.keys())
+        resolved_metric_keys = metric_keys or available_metrics
+
+        series = []
+        for metric_key in resolved_metric_keys:
+            history = self.client.get_metric_history(run_id, metric_key)
+            series.append(
+                {
+                    "metric_key": metric_key,
+                    "points": [serialize_metric_point(point) for point in history],
+                }
+            )
+
+        return {
+            "run_id": run_id,
+            "available_metrics": available_metrics,
+            "series": series,
+        }
+
+    def list_runs(
+        self,
+        experiment_id: str,
+        *,
+        max_results: int = 100,
+        filter_string: str | None = None,
+        order_by: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """List runs for one experiment from the active MLflow tracking server.
+
+        Args:
+            experiment_id:
+                MLflow experiment identifier.
+            max_results:
+                Maximum number of runs to retrieve.
+            filter_string:
+                Optional MLflow run filter expression.
+            order_by:
+                Optional MLflow ordering expressions, for example
+                ``["attributes.start_time DESC"]``.
+
+        Returns:
+            A list of compact serialized run dictionaries.
+        """
+        runs = self.client.search_runs(
+            experiment_ids=[experiment_id],
+            filter_string=filter_string or "",
+            max_results=max_results,
+            order_by=order_by,
+        )
+        return [serialize_run_summary(run) for run in runs]

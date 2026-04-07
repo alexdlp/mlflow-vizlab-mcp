@@ -214,6 +214,61 @@ def list_experiments(
     }
 
 
+@mcp.tool(description="List MLflow runs for one experiment from the configured tracking server.")
+def list_runs(
+    experiment_id: str,
+    max_results: int = 100,
+    filter_string: str | None = None,
+    order_by: list[str] | None = None,
+) -> dict[str, Any]:
+    """List runs for a single MLflow experiment.
+
+    Args:
+        experiment_id:
+            Identifier of the MLflow experiment whose runs should be listed.
+        max_results:
+            Maximum number of runs to request from MLflow.
+        filter_string:
+            Optional MLflow filter string passed through to the underlying API.
+        order_by:
+            Optional MLflow ordering expressions such as
+            ``["attributes.start_time DESC"]``.
+
+    Returns:
+        A success payload containing a compact serialized list of runs and the
+        effective request context, or an error payload when configuration is
+        missing or MLflow raises an exception.
+    """
+    missing_tracking_uri = require_tracking_uri()
+    if missing_tracking_uri is not None:
+        return missing_tracking_uri.model_dump()
+
+    try:
+        runs = mlflow_client.list_runs(
+            experiment_id,
+            max_results=max_results,
+            filter_string=filter_string,
+            order_by=order_by,
+        )
+    except Exception as exc:
+        return ErrorResponse(
+            error_code="mlflow_request_failed",
+            message="Failed to list MLflow runs.",
+            tracking_uri=mlflow_client.tracking_uri,
+            details=str(exc),
+        ).model_dump()
+
+    return {
+        "status": "ok",
+        "tracking_uri": mlflow_client.tracking_uri,
+        "experiment_id": experiment_id,
+        "runs": runs,
+        "max_results": max_results,
+        "filter_string": filter_string,
+        "order_by": order_by,
+    }
+
+
 @mcp.tool(
     description="Get a single MLflow run by run_id, including metadata, metrics, params, and tags."
 )
@@ -254,6 +309,49 @@ def get_run(run_id: str) -> dict[str, Any]:
         "status": "ok",
         "tracking_uri": mlflow_client.tracking_uri,
         "run": run,
+    }
+
+
+@mcp.tool(
+    description="Get temporal metric series for a single MLflow run. If metric_keys is omitted, all available run metrics are fetched."
+)
+def get_run_metric_history(
+    run_id: str,
+    metric_keys: list[str] | None = None,
+) -> dict[str, Any]:
+    """Fetch metric history series for one MLflow run.
+
+    Args:
+        run_id:
+            Identifier of the MLflow run to inspect.
+        metric_keys:
+            Optional list of metric keys to fetch. When omitted, all metrics
+            present in the run snapshot are fetched automatically.
+
+    Returns:
+        A success payload containing the available metric names together with
+        the requested temporal series, or an error payload when configuration
+        is missing or MLflow raises an exception.
+    """
+    missing_tracking_uri = require_tracking_uri()
+    if missing_tracking_uri is not None:
+        return missing_tracking_uri.model_dump()
+
+    try:
+        history = mlflow_client.get_run_metric_history(run_id, metric_keys)
+    except Exception as exc:
+        return ErrorResponse(
+            error_code="mlflow_request_failed",
+            message="Failed to fetch MLflow run metric history.",
+            tracking_uri=mlflow_client.tracking_uri,
+            run_id=run_id,
+            details=str(exc),
+        ).model_dump()
+
+    return {
+        "status": "ok",
+        "tracking_uri": mlflow_client.tracking_uri,
+        **history,
     }
 
 
