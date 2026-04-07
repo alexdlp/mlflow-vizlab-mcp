@@ -1,3 +1,4 @@
+import os
 from typing import Any
 
 from fastmcp import FastMCP
@@ -7,7 +8,9 @@ from mlflow_vizlab_mcp.client.client import ExperimentView
 from mlflow_vizlab_mcp.server.models import ErrorResponse
 
 mcp = FastMCP("MLflowVizLab")
-mlflow_client = MLflowDataClient()
+mlflow_client = MLflowDataClient(
+    output_dir=os.getenv("MLFLOW_VIZLAB_OUTPUT_DIR"),
+)
 
 
 def require_tracking_uri() -> ErrorResponse | None:
@@ -30,6 +33,17 @@ def require_tracking_uri() -> ErrorResponse | None:
         error_code="missing_tracking_uri",
         message="MLflow tracking URI is not configured. Call set_tracking_uri first.",
         hint="Pass a valid MLflow tracking URI to set_tracking_uri before retrying.",
+    )
+
+
+def require_output_dir() -> ErrorResponse | None:
+    """Return a structured error when the server has no active output directory."""
+    if mlflow_client.output_dir is not None:
+        return None
+    return ErrorResponse(
+        error_code="missing_output_dir",
+        message="Output directory is not configured. Call set_output_dir first.",
+        hint="Pass a valid writable directory path to set_output_dir before retrying.",
     )
 
 
@@ -109,6 +123,37 @@ def get_tracking_uri() -> dict[str, Any]:
     return {
         "status": "ok",
         "tracking_uri": mlflow_client.tracking_uri,
+    }
+
+
+@mcp.tool(description="Set the directory where generated plot files should be written.")
+def set_output_dir(path: str) -> dict[str, Any]:
+    """Configure the output directory used by plotting tools in this process."""
+    try:
+        normalized = mlflow_client.set_output_dir(path)
+    except Exception as exc:
+        return ErrorResponse(
+            error_code="invalid_output_dir",
+            message="Failed to configure output directory.",
+            details=str(exc),
+        ).model_dump()
+
+    return {
+        "status": "ok",
+        "output_dir": normalized,
+    }
+
+
+@mcp.tool(description="Get the current output directory configured for generated plot files.")
+def get_output_dir() -> dict[str, Any]:
+    """Return the output directory currently configured in the server."""
+    missing_output_dir = require_output_dir()
+    if missing_output_dir is not None:
+        return missing_output_dir.model_dump()
+
+    return {
+        "status": "ok",
+        "output_dir": mlflow_client.output_dir,
     }
 
 

@@ -16,6 +16,7 @@ This module is intentionally small. It is not meant to abstract the entire
 MLflow SDK; it is only the integration layer required by the MCP server.
 """
 
+from pathlib import Path
 from typing import Any, Literal
 
 from mlflow import MlflowClient
@@ -53,16 +54,28 @@ class MLflowDataClient:
             the same rules.
     """
 
-    def __init__(self, tracking_uri: str | None = None) -> None:
+    def __init__(
+        self,
+        tracking_uri: str | None = None,
+        output_dir: str | None = None,
+    ) -> None:
         self._tracking_uri: str | None = None
+        self._output_dir: str | None = None
         self._client: MlflowClient | None = None
         if tracking_uri is not None:
             self.set_tracking_uri(tracking_uri)
+        if output_dir is not None:
+            self.set_output_dir(output_dir)
 
     @property
     def tracking_uri(self) -> str | None:
         """Return the currently configured tracking URI, if any."""
         return self._tracking_uri
+
+    @property
+    def output_dir(self) -> str | None:
+        """Return the directory where plot files should be written, if any."""
+        return self._output_dir
 
     def set_tracking_uri(
         self,
@@ -104,6 +117,26 @@ class MLflowDataClient:
         # after any tracking URI change.
         self._client = None
         return self._tracking_uri
+
+    def set_output_dir(self, output_dir: str) -> str:
+        """Set and normalize the directory used for generated plot files.
+
+        The MCP server keeps this path as part of its process-local state so
+        plotting tools can share one destination without repeating it in every
+        request. The path is expanded and resolved to an absolute directory.
+
+        Args:
+            output_dir:
+                User-provided directory path. It may be relative, absolute, or
+                use ``~`` for the home directory.
+
+        Returns:
+            The normalized absolute directory path stored in this client.
+        """
+        normalized = Path(output_dir).expanduser().resolve()
+        normalized.mkdir(parents=True, exist_ok=True)
+        self._output_dir = str(normalized)
+        return self._output_dir
 
     @property
     def client(self) -> MlflowClient:
