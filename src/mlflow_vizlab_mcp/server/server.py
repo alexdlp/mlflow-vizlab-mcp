@@ -1,6 +1,10 @@
 import os
+import re
+from pathlib import Path
 from typing import Any, Literal
+from uuid import uuid4
 
+import matplotlib
 from fastmcp import FastMCP
 
 from mlflow_vizlab_mcp.client import (
@@ -10,6 +14,9 @@ from mlflow_vizlab_mcp.client import (
 )
 from mlflow_vizlab_mcp.client.client import ExperimentView
 from mlflow_vizlab_mcp.server.models import ErrorResponse, MetricSeries
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 
 mcp = FastMCP("MLflowVizLab")
 mlflow_client = MLflowDataClient(
@@ -35,6 +42,12 @@ def require_output_dir() -> ErrorResponse | None:
         message="Output directory is not configured. Call set_output_dir first.",
         hint="Pass a valid writable directory path to set_output_dir before retrying.",
     )
+
+
+def _slugify_plot_name(value: str) -> str:
+    """Convert an arbitrary title into a filesystem-friendly slug."""
+    slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+    return slug or "metric-series"
 
 
 @mcp.tool(description="Set the active MLflow tracking URI for this MCP server process.")
@@ -410,7 +423,7 @@ def select_points_by_reference(
                 "experiment_id": series.experiment_id,
                 "metric_key": series.metric_key,
                 "selected_step": series.selected_step,
-                "selected_point": series.selected_point(),
+                "selected_point": series.get_selected_point(),
             }
         )
 
@@ -423,9 +436,123 @@ def select_points_by_reference(
             "experiment_id": reference_series.experiment_id,
             "metric_key": reference_series.metric_key,
             "selected_step": reference_series.selected_step,
-            "selected_point": reference_series.selected_point(),
+            "selected_point": reference_series.get_selected_point(),
         },
         "target_series": aligned_target_points,
+    }
+
+
+@mcp.tool(
+    description=(
+        "Plot one or more metric series and optionally highlight the selected "
+        "points of reference series."
+    )
+)
+def plot_metric_series(
+    series: list[MetricSeries],
+    reference_series: MetricSeries | None = None,
+    title: str = "Metric Series",
+    x_label: str = "step",
+    y_label: str = "value",
+    filename: str | None = None,
+) -> dict[str, Any]:
+    """Plot metric series and save the resulting figure to ``output_dir``.
+
+    Args:
+        series:
+            Series to draw as lines.
+        reference_series:
+            Optional series whose ``get_selected_point()`` should be highlighted as
+            a scatter marker on top of the plot.
+        title:
+            Plot title.
+        x_label:
+            Label for the horizontal axis.
+        y_label:
+            Label for the vertical axis.
+        filename:
+            Optional PNG filename. When omitted, one is generated from
+            ``title``.
+
+    Returns:
+        A success payload with the saved file path and a summary of plotted
+        lines and highlighted points, or a structured error payload when the
+        plot cannot be generated.
+    """
+    missing_output_dir = require_output_dir()
+    if missing_output_dir is not None:
+        return missing_output_dir.model_dump()
+
+    if not series:
+        return ErrorResponse(
+            error_code="invalid_plot_series",
+            message="At least one metric series is required to generate a plot.",
+        ).model_dump()
+
+    resolved_filename = filename or f"{_slugify_plot_name(title)}-{uuid4().hex[:8]}.png"
+    output_path = Path(mlflow_client.output_dir) / resolved_filename
+
+    fig, ax = plt.subplots()
+    plotted_series = []
+    highlighted_point = None
+
+
+    try:
+        for metric_series in series:
+            steps, values = metric_series.get_series()
+   
+            plotted_series.append(metric_series.metric_key)
+            label = f"{metric_series.metric_key} (min={metric_series.get_selected_point()["value"]:.4f})" if reference_series else f"{metric_series.metric_key}"
+
+            ax.plot(steps, values, color = metric_series.color, label=label)
+       
+            if reference_series:
+                selected_point = reference_series.get_selected_point()
+                if not selected_point:
+                    raise ErrorResponse(
+                        error_code="invalid_reference_selection",
+                        message=(
+                            f"Reference series '{reference_series.metric_key}' does not have a valid selected point to highlight."
+                        ),
+                    )
+                
+                else:
+                    ax.scatter(
+                        selected_point["step"],
+                        selected_point["value"],
+                        color = metric_series.color,
+                        s=50,
+                        zorder=5,
+                    )
+                    highlighted_point = {
+                        "metric_key": reference_series.metric_key,
+                        "selected_step": reference_series.selected_step,
+                        "selected_point": selected_point,
+                    }
+
+        ax.set_title(title)
+        ax.set_xlabel(x_label)
+        ax.set_ylabel(y_label)
+        ax.grid(True, alpha=0.5)
+        ax.legend()
+        fig.tight_layout()
+        fig.savefig(output_path, dpi=150, bbox_inches="tight")
+    except Exception as exc:
+        return ErrorResponse(
+            error_code="plot_generation_failed",
+            message="Failed to generate metric series plot.",
+            details=str(exc),
+        ).model_dump()
+    finally:
+        plt.close(fig)
+
+    return {
+        "status": "ok",
+        "output_dir": mlflow_client.output_dir,
+        "file_path": str(output_path),
+        "title": title,
+        "series": plotted_series,
+        "highlighted_point": highlighted_point,
     }
 
 

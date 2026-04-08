@@ -112,6 +112,10 @@ class MetricSeries(BaseModel):
     experiment_id: str | None = None
     metric_key: str
     points: list[dict[str, Any]]
+
+    # we need this because we want to plot the optimal value of the series based on the 
+    # minimal or maximaal (or watherver) value based on the reference series, so we need
+    # to save the information somewhere.
     selected_step: int | None = None
 
     @cached_property
@@ -125,7 +129,7 @@ class MetricSeries(BaseModel):
             raise ValueError(
                 f"Series '{self.metric_key}' does not contain any points."
             )
-        return min(self.points, key="value")
+        return min(self.points, key=itemgetter("value"))
 
     def max(self) -> dict[str, Any]:
         """Return the point with the maximum ``value`` in the series."""
@@ -133,7 +137,7 @@ class MetricSeries(BaseModel):
             raise ValueError(
                 f"Series '{self.metric_key}' does not contain any points."
             )
-        return max(self.points, key="value")
+        return max(self.points, key=itemgetter("value"))
     
     def get_point(self, step: int) -> dict[str, Any]:
         """Return the point at the specified step."""
@@ -158,8 +162,18 @@ class MetricSeries(BaseModel):
             return
         raise ValueError(f"Step {step} was not found in series '{self.metric_key}'.")
 
-    def selected_point(self) -> dict[str, Any] | None:
+    def get_selected_point(self) -> dict[str, Any] | None:
         """Return the point matching ``selected_step``, if one is selected."""
         if self.selected_step is None:
             return None
         return self.get_point(self.selected_step)
+    
+    def get_series(self) -> tuple[list[int], list[float]]:
+        """Return the series as parallel lists of steps and values."""
+        if not self.points:
+            raise ValueError(
+                f"Series '{self.metric_key}' does not contain any points."
+            )
+        steps = [point["step"] for point in self.points]
+        values = [point["value"] for point in self.points]
+        return steps, values

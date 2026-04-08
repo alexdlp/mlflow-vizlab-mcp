@@ -12,7 +12,7 @@ Estado actual:
 - `get_run`
 - `get_run_metric_history`
 - `select_points_by_reference`
-- `plot_run_series`
+- `plot_metric_series`
 
 ## Desarrollo
 
