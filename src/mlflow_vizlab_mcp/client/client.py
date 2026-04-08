@@ -41,6 +41,10 @@ VIEW_TYPES: dict[ExperimentView, int] = {
 }
 
 
+class MissingTrackingUri(Exception):
+    """Raised when an MLflow operation requires a tracking URI but none exists."""
+
+
 class MLflowDataClient:
     """Stateful wrapper around ``mlflow.MlflowClient``.
 
@@ -156,11 +160,11 @@ class MLflowDataClient:
             tracking URI.
 
         Raises:
-            ValueError:
+            MissingTrackingUri:
                 If no tracking URI has been configured yet.
         """
         if self._tracking_uri is None:
-            raise ValueError("tracking_uri is not configured")
+            raise MissingTrackingUri("tracking_uri is not configured")
         if self._client is None:
             self._client = MlflowClient(tracking_uri=self._tracking_uri)
         return self._client

@@ -3,7 +3,11 @@ from typing import Any, Literal
 
 from fastmcp import FastMCP
 
-from mlflow_vizlab_mcp.client import InvalidTrackingUri, MLflowDataClient
+from mlflow_vizlab_mcp.client import (
+    InvalidTrackingUri,
+    MissingTrackingUri,
+    MLflowDataClient,
+)
 from mlflow_vizlab_mcp.client.client import ExperimentView
 from mlflow_vizlab_mcp.server.models import ErrorResponse, MetricSeries
 
@@ -13,27 +17,13 @@ mlflow_client = MLflowDataClient(
 )
 
 
-def require_tracking_uri() -> ErrorResponse | None:
-    """Return a structured error when the server has no active tracking URI.
-
-    Every MLflow-facing tool in this module depends on an already configured
-    tracking URI. Instead of duplicating the same validation logic and error
-    shape in each tool, this helper centralizes the check and returns either:
-
-    - ``None`` when the server is ready to talk to MLflow
-    - an ``ErrorResponse`` when the caller must configure the URI first
-
-    Returns:
-        ``None`` if ``mlflow_client`` already has a configured tracking URI.
-        Otherwise, an ``ErrorResponse`` explaining the missing configuration.
-    """
-    if mlflow_client.tracking_uri is not None:
-        return None
+def missing_tracking_uri_response() -> dict[str, Any]:
+    """Return the canonical MCP payload for a missing tracking URI."""
     return ErrorResponse(
         error_code="missing_tracking_uri",
         message="MLflow tracking URI is not configured. Call set_tracking_uri first.",
         hint="Pass a valid MLflow tracking URI to set_tracking_uri before retrying.",
-    )
+    ).model_dump()
 
 
 def require_output_dir() -> ErrorResponse | None:
@@ -114,11 +104,7 @@ def get_tracking_uri() -> dict[str, Any]:
         when no URI has been configured yet.
     """
     if mlflow_client.tracking_uri is None:
-        return ErrorResponse(
-            error_code="missing_tracking_uri",
-            message="MLflow tracking URI is not configured.",
-            hint="Pass a valid MLflow tracking URI to set_tracking_uri.",
-        ).model_dump()
+        return missing_tracking_uri_response()
 
     return {
         "status": "ok",
@@ -184,17 +170,14 @@ def list_experiments(
         request context, or an error payload when configuration is missing or
         MLflow raises an exception.
     """
-    # Every MLflow query in this server goes through the same configuration gate.
-    missing_tracking_uri = require_tracking_uri()
-    if missing_tracking_uri is not None:
-        return missing_tracking_uri.model_dump()
-
     try:
         experiments = mlflow_client.list_experiments(
             max_results=max_results,
             view=view,
             filter_string=filter_string,
         )
+    except MissingTrackingUri:
+        return missing_tracking_uri_response()
     except Exception as exc:
         # Surface MLflow failures as structured MCP errors instead of raw exceptions.
         return ErrorResponse(
@@ -239,10 +222,6 @@ def list_runs(
         effective request context, or an error payload when configuration is
         missing or MLflow raises an exception.
     """
-    missing_tracking_uri = require_tracking_uri()
-    if missing_tracking_uri is not None:
-        return missing_tracking_uri.model_dump()
-
     try:
         runs = mlflow_client.list_runs(
             experiment_id,
@@ -250,6 +229,8 @@ def list_runs(
             filter_string=filter_string,
             order_by=order_by,
         )
+    except MissingTrackingUri:
+        return missing_tracking_uri_response()
     except Exception as exc:
         return ErrorResponse(
             error_code="mlflow_request_failed",
@@ -289,12 +270,10 @@ def get_run(run_id: str) -> dict[str, Any]:
         tracking URI, or an error payload when configuration is missing or
         MLflow raises an exception.
     """
-    missing_tracking_uri = require_tracking_uri()
-    if missing_tracking_uri is not None:
-        return missing_tracking_uri.model_dump()
-
     try:
         run = mlflow_client.get_run(run_id)
+    except MissingTrackingUri:
+        return missing_tracking_uri_response()
     except Exception as exc:
         # Preserve the failing run identifier to make client-side recovery easier.
         return ErrorResponse(
@@ -333,12 +312,10 @@ def get_run_metric_history(
         the requested temporal series, or an error payload when configuration
         is missing or MLflow raises an exception.
     """
-    missing_tracking_uri = require_tracking_uri()
-    if missing_tracking_uri is not None:
-        return missing_tracking_uri.model_dump()
-
     try:
         history = mlflow_client.get_run_metric_history(run_id, metric_keys)
+    except MissingTrackingUri:
+        return missing_tracking_uri_response()
     except Exception as exc:
         return ErrorResponse(
             error_code="mlflow_request_failed",
