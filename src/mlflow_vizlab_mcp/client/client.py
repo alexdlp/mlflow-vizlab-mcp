@@ -247,6 +247,7 @@ class MLflowDataClient:
 
         return {
             "run_id": run_id,
+            "experiment_id": run.info.experiment_id,
             "available_metrics": available_metrics,
             "series": series,
         }

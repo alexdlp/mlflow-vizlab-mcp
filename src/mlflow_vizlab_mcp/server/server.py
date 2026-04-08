@@ -1,11 +1,11 @@
 import os
-from typing import Any
+from typing import Any, Literal
 
 from fastmcp import FastMCP
 
 from mlflow_vizlab_mcp.client import InvalidTrackingUri, MLflowDataClient
 from mlflow_vizlab_mcp.client.client import ExperimentView
-from mlflow_vizlab_mcp.server.models import ErrorResponse
+from mlflow_vizlab_mcp.server.models import ErrorResponse, MetricSeries
 
 mcp = FastMCP("MLflowVizLab")
 mlflow_client = MLflowDataClient(
@@ -348,10 +348,107 @@ def get_run_metric_history(
             details=str(exc),
         ).model_dump()
 
+    serialized_series = [
+        MetricSeries(
+            run_id=history["run_id"],
+            experiment_id=history["experiment_id"],
+            metric_key=series["metric_key"],
+            points=series["points"],
+        ).model_dump()
+        for series in history["series"]
+    ]
+
     return {
         "status": "ok",
         "tracking_uri": mlflow_client.tracking_uri,
-        **history,
+        "run_id": history["run_id"],
+        "experiment_id": history["experiment_id"],
+        "available_metrics": history["available_metrics"],
+        "series": serialized_series,
+    }
+
+
+@mcp.tool(
+    description=(
+        "Select one point from a reference metric series using min, max, or an "
+        "explicit step, then extract aligned points from one or more target series."
+    )
+)
+def select_points_by_reference(
+    reference_series: MetricSeries,
+    target_series: list[MetricSeries] | None = None,
+    selection_mode: Literal["min", "max"] = "min",
+    step: int | None = None,
+) -> dict[str, Any]:
+    """Select aligned metric points from one or more series.
+
+    This tool is intentionally pure: it operates on series payloads that were
+    already fetched elsewhere, for example via ``get_run_metric_history``.
+
+    Args:
+        reference_series:
+            Series used to choose the anchor point.
+        target_series:
+            Optional list of series whose points should be extracted at the same
+            step as the selected reference point.
+        selection_mode:
+            Rule used to select the reference point when ``step`` is not
+            provided. Supported values are ``"min"`` and ``"max"``.
+        step:
+            Explicit step to select. When provided, it overrides
+            ``selection_mode``.
+
+    Returns:
+        A success payload with the selected reference point and the aligned
+        points from each target series, or a structured error when the
+        selection cannot be resolved.
+    """
+    try:
+        if step is not None:
+            reference_series.set_selected_step(step)
+        elif selection_mode == "min":
+            reference_series.set_selected_step(reference_series.argmin())
+        else:
+            reference_series.set_selected_step(reference_series.argmax())
+    except ValueError as exc:
+        return ErrorResponse(
+            error_code="invalid_series_selection",
+            message="Failed to resolve a reference point from the provided series.",
+            details=str(exc),
+        ).model_dump()
+
+    effective_selection_mode = "step" if step is not None else selection_mode
+    selected_step = reference_series.selected_step
+    aligned_target_points = []
+
+    for series in target_series or []:
+        try:
+            series.set_selected_step(selected_step)
+        except ValueError:
+            series.selected_step = selected_step
+
+        aligned_target_points.append(
+            {
+                "run_id": series.run_id,
+                "experiment_id": series.experiment_id,
+                "metric_key": series.metric_key,
+                "selected_step": series.selected_step,
+                "selected_point": series.selected_point(),
+            }
+        )
+
+    return {
+        "status": "ok",
+        "selection_mode": effective_selection_mode,
+        "selected_step": selected_step,
+        "reference_series": {
+            "run_id": reference_series.run_id,
+            "experiment_id": reference_series.experiment_id,
+            "metric_key": reference_series.metric_key,
+            "selected_step": reference_series.selected_step,
+            "selected_point": reference_series.selected_point(),
+        },
+        "target_series": aligned_target_points,
     }
 
 

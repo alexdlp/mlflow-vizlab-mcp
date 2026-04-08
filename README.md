@@ -11,6 +11,7 @@ Estado actual:
 - `list_runs`
 - `get_run`
 - `get_run_metric_history`
+- `select_points_by_reference`
 - `plot_run_series`
 
 ## Desarrollo
