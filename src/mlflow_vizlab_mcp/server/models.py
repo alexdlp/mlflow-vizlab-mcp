@@ -1,5 +1,8 @@
-from typing import Literal
+from functools import cached_property
+from operator import itemgetter
+from typing import Any, Literal
 from pydantic import BaseModel
+
 
 
 
@@ -81,3 +84,82 @@ class ErrorResponse(BaseModel):
     tracking_uri: str | None = None
     run_id: str | None = None
 
+
+class MetricSeries(BaseModel):
+    """Metric time series exchanged between MCP tools.
+
+    This model is the server-side domain object for one metric curve. It keeps
+    the raw points together with optional selection state so multiple tools can
+    cooperate without the model having to reconstruct intermediate context.
+
+    Attributes:
+        run_id:
+            Optional MLflow run identifier that owns this series.
+        experiment_id:
+            Optional MLflow experiment identifier associated with the run.
+        metric_key:
+            Name of the metric, for example ``"val_loss"``.
+        points:
+            Time series points. Each point is a plain dictionary containing at
+            least ``step`` and ``value``, plus optional extra metadata such as
+            ``timestamp_ms``.
+        selected_step:
+            Optional step currently selected on this series, for example the
+            step where a reference metric reached its minimum.
+    """
+
+    run_id: str | None = None
+    experiment_id: str | None = None
+    metric_key: str
+    points: list[dict[str, Any]]
+    selected_step: int | None = None
+
+    @cached_property
+    def points_by_step(self) -> dict[int, dict[str, Any]]:
+        """Index points by step for fast lookup of selected points."""
+        return {int(point["step"]): point for point in self.points}
+
+    def min(self) -> dict[str, Any]:
+        """Return the point with the minimum ``value`` in the series."""
+        if not self.points:
+            raise ValueError(
+                f"Series '{self.metric_key}' does not contain any points."
+            )
+        return min(self.points, key="value")
+
+    def max(self) -> dict[str, Any]:
+        """Return the point with the maximum ``value`` in the series."""
+        if not self.points:
+            raise ValueError(
+                f"Series '{self.metric_key}' does not contain any points."
+            )
+        return max(self.points, key="value")
+    
+    def get_point(self, step: int) -> dict[str, Any]:
+        """Return the point at the specified step."""
+        if not self.points:
+            raise ValueError(
+                f"Series '{self.metric_key}' does not contain any points."
+            )
+        return self.points_by_step.get(step)
+
+    def argmin(self) -> int:
+        """Return the step whose point has the minimum ``value``."""
+        return int(self.min()["step"])
+
+    def argmax(self) -> int:
+        """Return the step whose point has the maximum ``value``."""
+        return int(self.max()["step"])
+
+    def set_selected_step(self, step: int) -> None:
+        """Set ``selected_step`` after validating that the step exists."""
+        if step in self.points_by_step:
+            self.selected_step = step
+            return
+        raise ValueError(f"Step {step} was not found in series '{self.metric_key}'.")
+
+    def selected_point(self) -> dict[str, Any] | None:
+        """Return the point matching ``selected_step``, if one is selected."""
+        if self.selected_step is None:
+            return None
+        return self.get_point(self.selected_step)
