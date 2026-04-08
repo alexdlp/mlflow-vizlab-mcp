@@ -445,15 +445,15 @@ def select_points_by_reference(
 @mcp.tool(
     description=(
         "Plot one or more metric series and optionally highlight the selected "
-        "points of reference series."
+        "points of the provided series."
     )
 )
 def plot_metric_series(
     series: list[MetricSeries],
-    reference_series: MetricSeries | None = None,
     title: str = "Metric Series",
     x_label: str = "step",
     y_label: str = "value",
+    show_selected_points: bool = True,
     filename: str | None = None,
 ) -> dict[str, Any]:
     """Plot metric series and save the resulting figure to ``output_dir``.
@@ -461,15 +461,14 @@ def plot_metric_series(
     Args:
         series:
             Series to draw as lines.
-        reference_series:
-            Optional series whose ``get_selected_point()`` should be highlighted as
-            a scatter marker on top of the plot.
         title:
             Plot title.
         x_label:
             Label for the horizontal axis.
         y_label:
             Label for the vertical axis.
+        show_selected_points:
+            Whether to highlight the selected point of every series.
         filename:
             Optional PNG filename. When omitted, one is generated from
             ``title``.
@@ -494,41 +493,46 @@ def plot_metric_series(
 
     fig, ax = plt.subplots()
     plotted_series = []
-    highlighted_point = None
+    highlighted_points = []
 
 
     try:
         for metric_series in series:
+
+            if show_selected_points:
+                selected_point = metric_series.get_selected_point()
+                if not selected_point:
+                    return ErrorResponse(
+                        error_code="missing_selected_point",
+                        message=(
+                            f"Series '{metric_series.metric_key}' does not have a selected point to highlight."
+                        ),
+                    ).model_dump()
+                
             steps, values = metric_series.get_series()
    
             plotted_series.append(metric_series.metric_key)
-            label = f"{metric_series.metric_key} (min={metric_series.get_selected_point()["value"]:.4f})" if reference_series else f"{metric_series.metric_key}"
+            label = (
+                f"{metric_series.metric_key} (selected={selected_point['value']:.4f})"
+                if show_selected_points
+                else metric_series.metric_key
+            )
+            ax.plot(steps, values, color=metric_series.color, label=label)
 
-            ax.plot(steps, values, color = metric_series.color, label=label)
-       
-            if reference_series:
-                selected_point = reference_series.get_selected_point()
-                if not selected_point:
-                    raise ErrorResponse(
-                        error_code="invalid_reference_selection",
-                        message=(
-                            f"Reference series '{reference_series.metric_key}' does not have a valid selected point to highlight."
-                        ),
-                    )
-                
-                else:
-                    ax.scatter(
-                        selected_point["step"],
-                        selected_point["value"],
-                        color = metric_series.color,
-                        s=50,
-                        zorder=5,
-                    )
-                    highlighted_point = {
-                        "metric_key": reference_series.metric_key,
-                        "selected_step": reference_series.selected_step,
-                        "selected_point": selected_point,
-                    }
+            if show_selected_points:
+
+                ax.scatter(
+                    selected_point["step"],
+                    selected_point["value"],
+                    color=metric_series.color,
+                    s=50,
+                    zorder=5,
+                )
+                highlighted_points.append({
+                    "metric_key": metric_series.metric_key,
+                    "selected_step": metric_series.selected_step,
+                    "selected_point": selected_point,
+                })
 
         ax.set_title(title)
         ax.set_xlabel(x_label)
@@ -552,7 +556,7 @@ def plot_metric_series(
         "file_path": str(output_path),
         "title": title,
         "series": plotted_series,
-        "highlighted_point": highlighted_point,
+        "highlighted_points": highlighted_points,
     }
 
 

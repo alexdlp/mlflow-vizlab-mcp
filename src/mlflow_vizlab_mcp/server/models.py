@@ -103,6 +103,8 @@ class MetricSeries(BaseModel):
             Time series points. Each point is a plain dictionary containing at
             least ``step`` and ``value``, plus optional extra metadata such as
             ``timestamp_ms``.
+        color:
+            Optional display color associated with this series.
         selected_step:
             Optional step currently selected on this series, for example the
             step where a reference metric reached its minimum.
@@ -112,10 +114,7 @@ class MetricSeries(BaseModel):
     experiment_id: str | None = None
     metric_key: str
     points: list[dict[str, Any]]
-
-    # we need this because we want to plot the optimal value of the series based on the 
-    # minimal or maximaal (or watherver) value based on the reference series, so we need
-    # to save the information somewhere.
+    color: str | None = None
     selected_step: int | None = None
 
     @cached_property
